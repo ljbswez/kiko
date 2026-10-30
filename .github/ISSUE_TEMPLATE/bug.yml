@@ -1,0 +1,24 @@
+name: Bug report
+description: Report an installation, editing or recognition problem
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Kiko version and Windows version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps, expected behavior and actual behavior
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and processing mode (if recognition is involved)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs or screenshots
+      description: Remove personal paths, tokens and private text. Do not attach audio unless you have permission to publish it.

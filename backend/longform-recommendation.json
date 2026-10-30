@@ -1,0 +1,10 @@
+{
+  "model": "large-v3-turbo",
+  "profile": "standard",
+  "verified": true,
+  "improvement_gate_passed": false,
+  "cer": 0.1676109537299339,
+  "manifest_sha256": "88f2059fb2c1027305f5996729a8b61a86b3c473795e3fba5a34badb669733e2",
+  "report": "samples/long-speech-evaluation/IMPROVEMENT.md",
+  "reason": "本轮最低 CER 为 16.17%（reazonspeech-k2-v2 / longform）。新配置未通过预设提升门槛，推荐按钮沿用原 Turbo 标准模式。"
+}

@@ -1,0 +1,48 @@
+# Environments, dependencies, generated output and local state
+node_modules/
+dist/
+release/
+.cache/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.log
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+*.kiko.json
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.mp4
+*.webm
+*.pdf
+*.zip
+*.7z
+*.safetensors
+*.onnx
+*.bin
+*.pem
+*.key
+
+# Only experiment source code is public. References/reports may reproduce
+# copyrighted text, regardless of whether the original audio is downloadable.
+samples/*
+!samples/speech-evaluation/
+!samples/long-speech-evaluation/
+samples/speech-evaluation/*
+samples/long-speech-evaluation/*
+!samples/speech-evaluation/*.py
+!samples/long-speech-evaluation/*.py
+
+# Local tool configuration is not part of the public repository.
+.codex/
+.agents/
+.aws/

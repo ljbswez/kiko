@@ -1,0 +1,16 @@
+{
+  "title": "Synthetic fixture: replace with your own permitted recording",
+  "publisher": "Your recording",
+  "source_page": "https://example.invalid/your-permitted-source",
+  "terms": "https://example.invalid/your-permitted-source/license",
+  "reference_method": "Independently transcribed from your own recording before recognition",
+  "description": "One self-recorded synthetic test sentence, not a real benchmark dataset",
+  "clips": [
+    {
+      "id": "own-001",
+      "filename": "own-001.wav",
+      "description": "Record this original sentence yourself before evaluating",
+      "reference_lines": ["これは私が録音した確認用の音声です。"]
+    }
+  ]
+}

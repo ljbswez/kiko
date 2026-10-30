@@ -1,0 +1,48 @@
+name: Check source
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.10.9'
+      - name: Install isolated test environment
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/Scripts/python.exe -r backend/requirements.lock httpx==0.28.1
+          npm ci
+      - name: Frontend checks
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --check src/app.js
+          node --check launcher.mjs
+          npm test
+          npm run build
+      - name: Python checks
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          .venv/Scripts/python.exe -B -m unittest discover -s backend -p 'test_*.py'
+          .venv/Scripts/python.exe -B -m unittest discover -s samples/speech-evaluation -p 'test_*.py'
+          .venv/Scripts/python.exe -B -m unittest discover -s samples/long-speech-evaluation -p 'test_*.py'
+          .venv/Scripts/python.exe -B -m unittest discover -s scripts -p 'test_*.py'
+      - name: Build clean source archive
+        run: python scripts/package_source.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: release/*source*
+          if-no-files-found: error

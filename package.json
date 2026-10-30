@@ -1,0 +1,26 @@
+{
+  "name": "kiko-lyrics",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node launcher.mjs",
+    "dev": "vite --configLoader native --host 127.0.0.1",
+    "build": "vite build --configLoader native",
+    "test": "node --test",
+    "preview": "vite preview",
+    "experiment:speech": "python samples/speech-evaluation/evaluate.py",
+    "setup:asr": "python backend/setup_asr.py",
+    "setup": "python scripts/setup.py",
+    "package:source": "python scripts/package_source.py",
+    "package:windows": "python scripts/build_windows.py"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  },
+  "license": "MIT",
+  "description": "Local Japanese transcription and subtitle editing workspace",
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

@@ -1,0 +1,59 @@
+name: Prepare draft release from tested artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Windows portable workflow run ID
+        required: true
+        type: string
+      tag:
+        description: Existing version tag (for example v0.2.0)
+        required: true
+        type: string
+      acceptance:
+        description: Issue or document URL recording completed clean-Windows and license acceptance
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  draft:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      ACCEPTANCE_URL: ${{ inputs.acceptance }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate candidate provenance and version
+        shell: pwsh
+        run: |
+          if ($env:RUN_ID -notmatch '^\d+$') { throw 'Invalid run ID' }
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -ne "v$version") { throw 'Tag must match package version' }
+          if ($env:ACCEPTANCE_URL -notmatch '^https://') { throw 'Acceptance evidence URL is required' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($run.conclusion -ne 'success' -or $run.path -ne '.github/workflows/windows.yml') { throw 'Not a successful Windows build' }
+          $tagCommit = git rev-list -n 1 $env:RELEASE_TAG
+          if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $run.head_sha -or $tagCommit -ne $env:GITHUB_SHA) { throw 'Tag, build and checked-out source must match' }
+          gh run download $env:RUN_ID -n kiko-release-candidate -D candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+      - name: Verify checksums and create draft only
+        shell: pwsh
+        run: |
+          Get-ChildItem candidate/*.sha256 | ForEach-Object {
+            $parts = (Get-Content $_.FullName -Raw).Trim() -split '\s+', 2
+            if ($parts[1] -ne [IO.Path]::GetFileName($parts[1])) { throw 'Unsafe checksum path' }
+            $actual = (Get-FileHash -Algorithm SHA256 (Join-Path candidate $parts[1])).Hash.ToLower()
+            if ($actual -ne $parts[0]) { throw 'Checksum mismatch' }
+          }
+          "Acceptance evidence: $env:ACCEPTANCE_URL`n`nSee README for first model download, data backup and Windows requirements." | Set-Content release-notes.md -Encoding utf8
+          $files = @(Get-ChildItem candidate -File | ForEach-Object { $_.FullName })
+          gh release create $env:RELEASE_TAG @files --draft --verify-tag --title "Kiko $env:RELEASE_TAG" --notes-file release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Draft release failed' }
