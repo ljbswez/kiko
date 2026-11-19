@@ -11,6 +11,8 @@ LOGGER = logging.getLogger(__name__)
 
 
 def requirements(spec):
+    if "files" in spec:
+        return [[name] for name in spec["files"]]
     if spec.get("engine") == "sherpa-onnx":
         return [[name] for name in ("encoder-epoch-99-avg-1.onnx", "decoder-epoch-99-avg-1.onnx",
                                    "joiner-epoch-99-avg-1.onnx", "tokens.txt")]
@@ -45,17 +47,17 @@ def weights_ready(spec, cache):
         return False
 
 
-def dependencies(model_id):
-    specs = [MODEL_SPECS[model_id]]
+def dependencies(model_id, registry=MODEL_SPECS):
+    specs = [registry[model_id]]
     if model_id == "qwen3-asr-1.7b":
         specs.append({**ALIGNER_SPEC, "engine": "qwen3-asr"})
     return specs
 
 
-def download_weights(model_id, cache):
+def download_weights(model_id, cache, registry=MODEL_SPECS):
     from huggingface_hub import snapshot_download
 
-    for spec in dependencies(model_id):
+    for spec in dependencies(model_id, registry):
         names = [name for alternatives in requirements(spec) for name in alternatives]
         snapshot_download(repo_id=spec["repository"], revision=spec.get("revision", "main"),
                           cache_dir=str(cache), allow_patterns=names, max_workers=2)
@@ -64,15 +66,19 @@ def download_weights(model_id, cache):
 
 
 class ModelStore:
-    def __init__(self, cache, downloader=download_weights):
+    def __init__(self, cache, downloader=None, registry=MODEL_SPECS):
         self.cache = Path(cache)
-        self.downloader = downloader
+        self.registry = registry
+        self.downloader = downloader or (lambda model_id, directory: download_weights(model_id, directory, registry))
         self.lock = threading.Lock()
         self.jobs = {}
         self.active = None
 
+    def ready(self, model_id):
+        return all(weights_ready(spec, self.cache) for spec in dependencies(model_id, self.registry))
+
     def status(self, model_id):
-        ready = all(weights_ready(spec, self.cache) for spec in dependencies(model_id))
+        ready = self.ready(model_id)
         with self.lock:
             job = dict(self.jobs.get(model_id, {}))
         state = "downloading" if job.get("state") == "downloading" else "ready" if ready else job.get("state", "missing")
@@ -80,13 +86,13 @@ class ModelStore:
             state = "missing"
         return {"id": model_id, "weights_ready": ready, **job, "state": state,
                 "error": "" if ready and state != "downloading" else job.get("error", ""),
-                "repository": MODEL_SPECS[model_id]["repository"],
-                "source_url": "https://huggingface.co/" + MODEL_SPECS[model_id]["repository"]}
+                "repository": self.registry[model_id]["repository"],
+                "source_url": "https://huggingface.co/" + self.registry[model_id]["repository"]}
 
     def prepare(self, model_id):
-        if model_id not in MODEL_SPECS:
+        if model_id not in self.registry:
             raise ValueError("不支持的模型")
-        if all(weights_ready(spec, self.cache) for spec in dependencies(model_id)):
+        if self.ready(model_id):
             return
         with self.lock:
             if self.active is not None:
@@ -100,7 +106,7 @@ class ModelStore:
     def _download(self, model_id):
         try:
             self.downloader(model_id, self.cache)
-            if not all(weights_ready(spec, self.cache) for spec in dependencies(model_id)):
+            if not self.ready(model_id):
                 raise RuntimeError("模型文件不完整，请重试下载。")
             result = {"state": "ready", "error": "", "finished_at": time.time()}
         except Exception as error:

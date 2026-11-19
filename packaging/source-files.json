@@ -2,12 +2,12 @@
   "files": [
     "LICENSE", "README.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md", "AGENTS.md",
     ".gitignore", ".gitattributes", ".github/pull_request_template.md",
-    "index.html", "package.json", "package-lock.json", "vite.config.js", "launcher.mjs"
+    "index.html", "package.json", "package-lock.json", "vite.config.js", "launcher.mjs", "启动 Kiko.cmd"
   ],
   "patterns": [
     "src/*.js", "src/*.css", "tests/*.test.js", "backend/*.py", "backend/requirements*.txt",
     "backend/*.lock", "backend/longform-recommendation.json", "backend/README.md",
-    "scripts/*.py", "packaging/*.cs", "packaging/*.json", "docs/*.md", "docs/*.json",
+    "scripts/*.py", "scripts/*.mjs", "packaging/*.cs", "packaging/*.json", "docs/*.md", "docs/*.json",
     ".github/workflows/*.yml", ".github/ISSUE_TEMPLATE/*.yml",
     "samples/speech-evaluation/*.py", "samples/long-speech-evaluation/*.py"
   ]

@@ -18,6 +18,7 @@ Principal projects include [CPython](https://docs.python.org/3/license.html),
 [FastAPI](https://github.com/fastapi/fastapi),
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper),
 [CTranslate2](https://github.com/OpenNMT/CTranslate2),
+[SentencePiece](https://github.com/google/sentencepiece),
 [ONNX Runtime](https://github.com/microsoft/onnxruntime),
 [PyAV](https://github.com/PyAV-Org/PyAV),
 [PyTorch](https://github.com/pytorch/pytorch),
@@ -49,10 +50,22 @@ Official repositories and their current license/model cards:
 | ReazonSpeech K2 v2 | https://huggingface.co/reazon-research/reazonspeech-k2-v2 |
 | Qwen3-ASR 1.7B | https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf |
 | Qwen3 forced aligner | https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf |
+| M2M100 418M INT8 translation (MIT model card) | https://huggingface.co/jncraton/m2m100_418M-ct2-int8 |
+| Sakura-GalTransl 7B v3.7 Q6_K (CC BY-NC-SA 4.0; noncommercial only) | https://huggingface.co/SakuraLLM/Sakura-GalTransl-7B-v3.7 |
 
 Consult each publisher's terms before use or redistribution. Whisper converted
 repositories track `main`; the three advanced weights use revisions in
 `backend/models.py`. Kiko does not claim ownership or grant model licenses.
+Translation weights are pinned to a revision in `backend/translation.py`; the
+original model is [facebook/m2m100_418M](https://huggingface.co/facebook/m2m100_418M).
+Sakura is not covered by Kiko's MIT license and must not be used commercially
+under its publisher's terms. Read the pinned model card and license before use.
+
+The optional [llama.cpp](https://github.com/ggml-org/llama.cpp) CPU/Vulkan runtime is MIT
+licensed and downloaded separately, with version and archive checksum pinned in
+`packaging/translation-runtime.json`. Runtime archive notices remain alongside
+its executables. Neither its executables nor GGUF weights are included in the
+source ZIP; a portable package prepares them on demand in the user data folder.
 
 ## Evaluation material
 

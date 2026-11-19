@@ -17,6 +17,10 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("LICENSE", paths)
         self.assertIn("backend/requirements.lock", paths)
         self.assertIn(".github/workflows/windows.yml", paths)
+        self.assertIn("启动 Kiko.cmd", paths)
+        self.assertIn("scripts/start.mjs", paths)
+        self.assertIn("packaging/translation-runtime.json", paths)
+        self.assertIn("backend/llama_runtime.py", paths)
         self.assertIn("samples/speech-evaluation/evaluate.py", paths)
         for path in paths:
             self.assertFalse(any(part in (".cache", "node_modules", "dist", "release", "audio", "sources", "runs", "__pycache__") for part in Path(path).parts), path)

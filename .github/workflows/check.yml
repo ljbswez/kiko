@@ -30,6 +30,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           node --check src/app.js
           node --check launcher.mjs
+          node --check scripts/start.mjs
           npm test
           npm run build
       - name: Python checks

@@ -83,6 +83,8 @@ def main():
         if not path.name.startswith("test_"):
             shutil.copyfile(path, stage / "backend" / path.name)
     shutil.copyfile(ROOT / "backend" / "longform-recommendation.json", stage / "backend" / "longform-recommendation.json")
+    (stage / "packaging").mkdir()
+    shutil.copyfile(ROOT / "packaging" / "translation-runtime.json", stage / "packaging" / "translation-runtime.json")
     for name in ("package.json", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"):
         shutil.copyfile(ROOT / name, stage / name)
     shutil.copytree(ROOT / "docs", stage / "docs")
@@ -100,7 +102,7 @@ def main():
     stage.rename(relocated)
     base = relocated / "runtime" / "base" / "python.exe"
     asr = relocated / "runtime" / "asr" / "python.exe"
-    run([base, "-c", "import faster_whisper, uvicorn, av; print('Base native imports OK')"], env=env)
+    run([base, "-c", "import faster_whisper, uvicorn, av, sentencepiece, ctranslate2; print('Base native imports OK')"], env=env)
     probe = subprocess.run(
         [str(asr), "-m", "backend.asr_worker", "--probe"], cwd=relocated, env=env, check=True, capture_output=True, text=True, encoding="utf-8")
     marker = json.loads(probe.stdout)

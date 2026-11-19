@@ -1,11 +1,21 @@
 """Shared paths for source installs and relocatable Windows distributions."""
 
 import json
+import hashlib
 import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+
+
+def workspace_id():
+    location = ROOT.resolve().as_posix()
+    if os.name == "nt":
+        location = location.lower()
+    return hashlib.sha256(location.encode("utf-8")).hexdigest()
+
+
 def distribution():
     return os.environ.get("KIKO_DISTRIBUTION", "source")
 

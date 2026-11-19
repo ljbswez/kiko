@@ -1,5 +1,5 @@
 // Caption and project operations are independent of the browser UI.
-export const defaults = { model: 'large-v3', searchMode: 'standard', profile: 'standard', verificationStrategy: 'cross_model', hotwords: '' };
+export const defaults = { model: 'large-v3', searchMode: 'standard', profile: 'standard', verificationStrategy: 'cross_model', hotwords: '', translationSource: 'ja', translationTarget: 'zh', translationModel: 'sakura-galtransl-7b-v3.7', translationGlossary: '' };
 export const uid = () => crypto.randomUUID();
 export function newProject() {
   const now = Date.now();
@@ -28,7 +28,21 @@ export function validateLines(lines) {
     if (!item || !Number.isFinite(item.start) || !Number.isFinite(item.end) || item.start < 0 || item.end < item.start || typeof item.text !== 'string') throw new Error(`第 ${index + 1} 条片段的文字或时间无效。`);
     const id = typeof item.id === 'string' && !ids.has(item.id) ? item.id : uid();
     ids.add(id);
-    return { id, start: item.start, end: item.end, text: item.text, reviewed: item.reviewed === true,
+    const translated = item.translation;
+    const translation = translated && typeof translated.text === 'string' && typeof translated.sourceText === 'string' &&
+      ['ja', 'zh', 'en', 'ko'].includes(translated.source) && ['ja', 'zh', 'en', 'ko'].includes(translated.target) ?
+      { text: translated.text, sourceText: translated.sourceText, source: translated.source, target: translated.target, model: String(translated.model || ''),
+        ...(translated.edited === true ? { edited: true } : {}),
+        ...(translated.reviewed === true ? { reviewed: true } : {}),
+        ...(translated.context !== undefined ? { context: validProvenance(translated.context) ? structuredClone(translated.context) : { version: 0 } } : {}),
+        ...(Array.isArray(translated.warnings) ? { warnings: translated.warnings.filter((warning) => typeof warning === 'string').slice(0, 100) } : {}),
+        ...(typeof translated.recipe === 'string' ? { recipe: translated.recipe.slice(0, 100) } : {}) } : null;
+    const recognition = item.recognition && typeof item.recognition.sourceText === 'string' ? {
+      sourceText: item.recognition.sourceText, model: String(item.recognition.model || ''),
+      ...(Number.isFinite(item.recognition.confidence) ? { confidence: item.recognition.confidence } : {}),
+      kind: item.recognition.kind === 'avg_logprob' ? 'avg_logprob' : 'unknown',
+    } : null;
+    return { id, start: item.start, end: item.end, text: item.text, reviewed: item.reviewed === true, ...(translation ? { translation } : {}), ...(recognition ? { recognition } : {}),
       words: Array.isArray(item.words) ? item.words.filter((word) => word && typeof word.text === 'string' && Number.isFinite(word.startMs) && Number.isFinite(word.endMs) && word.startMs >= 0 && word.endMs >= word.startMs) : [],
       timestampType: ['word', 'segment', 'speech_window', 'manual', 'mixed'].includes(item.timestampType) ? item.timestampType : 'manual' };
   });
@@ -68,9 +82,105 @@ export function parseSrt(text) {
   if (!parsed.length) throw new Error('SRT 文件中没有字幕。');
   return validateLines(parsed).sort((a, b) => a.start - b.start);
 }
-export function exportCaptions(lines, format) {
+export function translationCurrent(item, source, target, model, recipe, documentLines) {
+  return !!item.translation?.text?.trim() && item.translation.sourceText === item.text &&
+    (!source || item.translation.source === source) && (!target || item.translation.target === target) &&
+    (item.translation.edited === true || ((!model || item.translation.model === model) && (!recipe || item.translation.recipe === recipe))) &&
+    (!documentLines || translationContextCurrent(item.translation.context, documentLines));
+}
+function validProvenance(value) {
+  return value?.version === 1 && Array.isArray(value.batchIds) && value.batchIds.length > 0 && value.batchIds.length <= 16 &&
+    value.batchIds.every((id) => typeof id === 'string') && typeof value.sourceHash === 'string' &&
+    Array.isArray(value.history) && value.history.length <= 3 && value.history.every((item) => item && typeof item.id === 'string' && typeof item.hash === 'string');
+}
+function fingerprint(value) {
+  const text = JSON.stringify(value); let first = 2166136261; let second = 5381;
+  for (const char of text) { const code = char.codePointAt(0); first = Math.imul(first ^ code, 16777619); second = Math.imul(second, 33) ^ code; }
+  return `${text.length}-${(first >>> 0).toString(16)}-${(second >>> 0).toString(16)}`;
+}
+// A short-lived index, rebuilt for each audit/render so mutable edits never use a stale cache.
+export function translationDocument(lines) {
+  return { lines, positions: new Map(lines.map((item, index) => [item.id, index])), checks: new Map() };
+}
+function contextWindow(document, ids) {
+  const lines = document.lines || document;
+  const first = document.positions ? (document.positions.get(ids[0]) ?? -1) : lines.findIndex((item) => item.id === ids[0]);
+  if (first < 0 || ids.some((id, index) => lines[first + index]?.id !== id)) return null;
+  return { before: lines.slice(Math.max(0, first - 3), first), batch: lines.slice(first, first + ids.length), after: lines.slice(first + ids.length, first + ids.length + 3) };
+}
+function sourceHash(window) {
+  return fingerprint({ before: window.before.map((item) => [item.id, item.text.slice(0, 1000)]), batch: window.batch.map((item) => [item.id, item.text]), after: window.after.map((item) => [item.id, item.text.slice(0, 1000)]) });
+}
+export function translationProvenance(lines, batch, context) {
+  const batchIds = batch.map((item) => item.id); const window = contextWindow(lines, batchIds);
+  if (!window) throw new Error('片段顺序已改变，请重新翻译。');
+  return { version: 1, batchIds, sourceHash: sourceHash(window), history: window.before.flatMap((item, index) => context.before?.[index]?.translation ? [{ id: item.id, hash: fingerprint(context.before[index].translation) }] : []) };
+}
+export function translationContextCurrent(provenance, lines) {
+  if (!provenance) return true; // Old backups predate context provenance.
+  if (!validProvenance(provenance)) return false;
+  const key = lines.checks ? JSON.stringify(provenance) : null;
+  if (key && lines.checks.has(key)) return lines.checks.get(key);
+  const window = contextWindow(lines, provenance.batchIds);
+  if (!window || sourceHash(window) !== provenance.sourceHash) return false;
+  const current = provenance.history.every((entry) => {
+    const item = window.before.find((row) => row.id === entry.id);
+    return item && translationCurrent(item) && fingerprint(item.translation.text.slice(0, 1000)) === entry.hash;
+  });
+  if (key) lines.checks.set(key, current);
+  return current;
+}
+export function parseGlossary(text) {
+  const terms = []; const seen = new Set();
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (!raw.trim() || raw.trim().startsWith('#')) continue;
+    const match = raw.match(/^(.+?)(?:->|→|=)([^#]+?)(?:\s*#(.*))?$/);
+    if (!match) throw new Error('术语格式应为 日文=中文，可用 # 添加备注。');
+    const term = { source: match[1].trim(), target: match[2].trim(), note: (match[3] || '').trim() };
+    if (!term.source || !term.target || term.source.length > 100 || term.target.length > 100 || term.note.length > 200) throw new Error('术语原词 / 译法限100字，备注限200字，不能为空。');
+    if (seen.has(term.source)) throw new Error(`术语重复：${term.source}`);
+    seen.add(term.source); terms.push(term);
+  }
+  if (terms.length > 100 || terms.reduce((total, term) => total + term.source.length + term.target.length + term.note.length, 0) > 8000) throw new Error('术语表最多100条、共8,000字符。');
+  return terms;
+}
+export function translationRecipe(model, glossary) {
+  // Stable setting identity, used only to mark old translations for review, not for security.
+  let hash = 2166136261;
+  for (const char of JSON.stringify({ version: 1, model, glossary })) { hash ^= char.codePointAt(0); hash = Math.imul(hash, 16777619); }
+  return `v1-${(hash >>> 0).toString(16)}`;
+}
+export function translationContext(lines, batch, completed, source, target, model, recipe) {
+  const index = new Map(lines.map((item, position) => [item.id, position]));
+  const known = new Map(completed.map((item) => [item.id, item.translation]));
+  const positions = batch.map((item) => index.get(item.id));
+  const context = (item) => ({ text: item.text.slice(0, 1000), translation: (known.get(item.id) || (translationCurrent(item, source, target, model, recipe, lines) ? item.translation.text : '')).slice(0, 1000) });
+  return { before: lines.slice(Math.max(0, Math.min(...positions) - 3), Math.min(...positions)).map(context),
+    after: lines.slice(Math.max(...positions) + 1, Math.max(...positions) + 4).map((item) => ({ text: item.text.slice(0, 1000) })) };
+}
+export function applyTranslations(lines, originals, results, source, target, model, recipe) {
+  const snapshots = new Map(originals.map((item) => [item.id, item]));
+  const translations = new Map(results.map((item) => [item.id, item]));
+  let applied = 0;
+  const updated = lines.map((item) => {
+    const old = snapshots.get(item.id); const result = translations.get(item.id);
+    if (!old || !result || result.text !== old.text || item.text !== old.text ||
+      JSON.stringify(item.translation) !== JSON.stringify(old.translation)) return item;
+    applied++;
+    return { ...item, translation: { text: result.translation, sourceText: item.text, source, target, model,
+      ...(recipe ? { recipe } : {}), ...(result.context ? { context: structuredClone(result.context) } : {}), ...(result.warnings?.length ? { warnings: result.warnings } : {}) } };
+  });
+  return { lines: updated, applied };
+}
+export function exportCaptions(lines, format, { mode = 'original', source, target, model, recipe } = {}) {
   const valid = validateLines(lines).sort((a, b) => a.start - b.start);
-  if (format === 'lrc') return valid.map((item) => `[${formatTime(item.start, 2)}]${item.text.replace(/\r?\n/g, ' ')}`).join('\n') + '\n';
+  const document = translationDocument(lines);
+  if (!['original', 'translated', 'bilingual'].includes(mode)) throw new Error('不支持的导出内容。');
+  if (mode !== 'original') {
+    if (valid.some((item) => (item.text.trim() || item.translation?.text.trim()) && !translationCurrent(item, source, target, model, recipe, document))) throw new Error('部分句子尚未翻译、原文已修改、上下文已变化或译文语言 / 模型 / 术语设置不匹配，请更新翻译或复核后导出。');
+    for (const item of valid) item.text = mode === 'translated' ? (item.translation?.text || '') : [item.text, item.translation?.text].filter(Boolean).join('\n');
+  }
+  if (format === 'lrc') return valid.map((item) => mode === 'bilingual' ? item.text.split(/\r?\n/).map((text) => `[${formatTime(item.start, 2)}]${text}`).join('\n') : `[${formatTime(item.start, 2)}]${item.text.replace(/\r?\n/g, ' ')}`).join('\n') + '\n';
   if (format === 'txt') return valid.map((item) => item.text).join('\n') + '\n';
   if (format !== 'srt') throw new Error('不支持的导出格式。');
   const stamp = (time) => {
@@ -94,7 +204,7 @@ export function parseProject(text) {
     name: data.audioMeta.name, type: String(data.audioMeta.type || ''), size: finite(data.audioMeta.size),
     duration: finite(data.audioMeta.duration), lastModified: finite(data.audioMeta.lastModified),
   };
-  for (const key of Object.keys(defaults)) if (typeof data.settings?.[key] === 'string') project.settings[key] = data.settings[key].slice(0, 500);
+  for (const key of Object.keys(defaults)) if (typeof data.settings?.[key] === 'string') project.settings[key] = data.settings[key].slice(0, key === 'translationGlossary' ? 12000 : 500);
   const checks = (items) => Array.isArray(items) ? items.filter((check) => check && Number.isFinite(check.startMs) && Number.isFinite(check.endMs) && check.startMs >= 0 && check.endMs >= check.startMs) : [];
   project.qualityChecks = checks(data.qualityChecks);
   if (data.pendingResult?.lines) project.pendingResult = { lines: validateLines(data.pendingResult.lines), qualityChecks: checks(data.pendingResult.qualityChecks) };

@@ -1,0 +1,13 @@
+{
+  "version": "b12001",
+  "windows-x64": {
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12001/llama-b12001-bin-win-cpu-x64.zip",
+    "sha256": "8b007136e5035c171c2fe6bcdcf074788a992894e06e188245d132223d177839"
+  },
+  "windows-x64-vulkan": {
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12001/llama-b12001-bin-win-vulkan-x64.zip",
+    "sha256": "9fb42ffa935d334619bcf8f3fff8d0c55d6f6b80fa328b11119e7e736ecb4ed2"
+  },
+  "license": "MIT",
+  "source": "https://github.com/ggml-org/llama.cpp"
+}

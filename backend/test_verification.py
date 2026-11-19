@@ -128,7 +128,7 @@ class IntegrationTests(unittest.TestCase):
             response = self.client.post("/transcribe", data={"model_size": model, "profile": "longform_verified"},
                                         files={"audio": ("x.wav", b"x")})
             self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.client.get("/health").json()["api_version"], 4)
+        self.assertEqual(self.client.get("/health").json()["api_version"], 8)
         with patch.object(server, "recognize", return_value={"segments": []}) as recognize:
             self.assertEqual(self.client.post("/transcribe", files={"audio": ("x.wav", b"x")}).status_code, 200)
             self.assertEqual(recognize.call_args.args[1:], ("small", "standard", "", "standard"))

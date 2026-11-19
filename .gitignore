@@ -29,6 +29,7 @@ Thumbs.db
 *.safetensors
 *.onnx
 *.bin
+*.gguf
 *.pem
 *.key
 
@@ -46,3 +47,4 @@ samples/long-speech-evaluation/*
 .codex/
 .agents/
 .aws/
+graphify-out/

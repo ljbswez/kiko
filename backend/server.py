@@ -21,8 +21,9 @@ from backend.metrics import MemoryMonitor
 from backend.models import ALIGNER_SPEC, MODEL_SPECS, PROFILES, SEARCH_BEAMS, decoding_options, model_capabilities
 from backend.runtime import run_worker, runtime_status, stop_worker
 from backend.verification import RULES, STRATEGIES, whisper_eligible
-from backend.config import ROOT, VERSION, data_dir, development_origins, distribution, model_dir
+from backend.config import ROOT, VERSION, data_dir, development_origins, distribution, model_dir, workspace_id
 from backend.model_store import ModelStore
+from backend.translation import DEFAULT_TRANSLATION_MODEL, LANGUAGES, TRANSLATION_SPECS, TranslationStore, LocalTranslator, TranslationRequest, translation_available
 
 app = FastAPI(title="Kiko Local Transcription")
 app.add_middleware(CORSMiddleware, allow_origins=development_origins(), allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
@@ -30,6 +31,8 @@ if distribution() == "portable":
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 MODEL_CACHE = str(model_dir())
 MODEL_STORE = ModelStore(MODEL_CACHE)
+TRANSLATION_STORE = TranslationStore(MODEL_CACHE)
+TRANSLATOR = LocalTranslator()
 INFERENCE_LOCK = Lock()
 _loaded_model = None
 _loaded_key = None
@@ -45,12 +48,63 @@ async def local_origin(request, call_next):
 
 @app.get("/__kiko")
 def instance_info():
-    return {"app": "kiko", "version": VERSION, "api_version": 4, "distribution": distribution()}
+    return {"app": "kiko", "version": VERSION, "api_version": 8, "distribution": distribution(), "workspace_id": workspace_id()}
+
+
+@app.get("/translation/models")
+def translation_models():
+    return {"available": any(translation_available(model_id) for model_id in TRANSLATION_SPECS),
+            "runtime": TRANSLATOR.llama.status(),
+            "default_model": DEFAULT_TRANSLATION_MODEL, "languages": LANGUAGES,
+            "models": [{**TRANSLATION_STORE.status(model_id), **{key: spec[key] for key in
+                        ("label", "engine", "context", "glossary", "license")},
+                        "directions": spec.get("directions"), "available": translation_available(model_id)}
+                       for model_id, spec in TRANSLATION_SPECS.items()]}
+
+
+@app.post("/translation/models/{model_id}/prepare", status_code=202)
+def prepare_translation_model(model_id: str):
+    if model_id not in TRANSLATION_SPECS:
+        raise HTTPException(400, "不支持的翻译模型。")
+    if TRANSLATION_SPECS[model_id]["engine"] != "llama.cpp" and not translation_available(model_id):
+        raise HTTPException(503, "翻译依赖缺失，请关闭启动窗口后重新双击启动 Kiko.cmd。")
+    try:
+        TRANSLATION_STORE.prepare(model_id)
+    except RuntimeError as error:
+        raise HTTPException(409, str(error)) from error
+    return TRANSLATION_STORE.status(model_id)
+
+
+@app.post("/translate")
+def translate(request: TranslationRequest):
+    global _loaded_model, _loaded_key
+    if not translation_available(request.model):
+        raise HTTPException(503, "翻译依赖缺失，请重新启动 Kiko。")
+    if not TRANSLATION_STORE.status(request.model)["weights_ready"]:
+        raise HTTPException(409, "请先下载本地翻译模型。")
+    if not INFERENCE_LOCK.acquire(blocking=False):
+        raise HTTPException(409, "本机正在识别或翻译，请等待完成后重试。")
+    try:
+        _loaded_model = None
+        _loaded_key = None
+        stop_worker()
+        gc.collect()
+        started = time.perf_counter()
+        lines = TRANSLATOR.translate(request, MODEL_CACHE)
+        return {"model": request.model, "source": request.source, "target": request.target,
+                "lines": lines, "timing": {"seconds": time.perf_counter() - started, "cache_hit": bool(TRANSLATOR.cache_hit)}}
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:
+        raise HTTPException(502, f"本地翻译失败：{error}") from error
+    finally:
+        INFERENCE_LOCK.release()
 
 
 @app.get("/models")
 def model_status():
     return {"models": [MODEL_STORE.status(model_id) for model_id in MODEL_SPECS],
+            "translation": translation_models(),
             "cache_dir": MODEL_CACHE, "data_dir": str(data_dir()),
             "endpoint": os.environ.get("HF_ENDPOINT", "https://huggingface.co")}
 
@@ -109,13 +163,14 @@ def health():
         available = whisper_available and (not external or runtime["available"])
         models.append({"id": model_id, "label": spec["label"], **model_capabilities(model_id), "available": available,
                        "error": runtime["error"] if external else ("" if whisper_available else "请安装 backend/requirements.txt")})
-    return {"ok": whisper_available, "engine": "faster-whisper" if whisper_available else None, "api_version": 4,
-            "version": VERSION, "distribution": distribution(),
+    return {"ok": whisper_available, "engine": "faster-whisper" if whisper_available else None, "api_version": 8,
+            "version": VERSION, "distribution": distribution(), "workspace_id": workspace_id(),
             "engines": sorted({model["engine"] for model in models if model["available"]}),
             "model_ids": [model["id"] for model in models if model["available"]], "models": models,
             "search_modes": list(SEARCH_BEAMS), "profiles": list(PROFILES),
             "verification_strategies": list(STRATEGIES),
-            "optional_runtime": runtime, "recommended_longform": recommended_longform()}
+            "optional_runtime": runtime, "recommended_longform": recommended_longform(),
+            "translation": {"available": translation_available(), "models": list(TRANSLATION_SPECS)}}
 
 
 def validate_options(model_id, search, hotwords, profile):
@@ -258,6 +313,7 @@ def recognize(source, model_size, search="standard", hotwords="", profile="stand
     from faster_whisper import WhisperModel
 
     with INFERENCE_LOCK, MemoryMonitor() as memory:
+        TRANSLATOR.unload()
         spec = MODEL_SPECS[model_size]
         external = "engine" in spec
         device = "cuda" if not external and os.environ.get("KIKO_CUDA", "0") == "1" else "cpu"
