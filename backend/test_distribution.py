@@ -189,8 +189,13 @@ class DistributionTests(unittest.TestCase):
             executable.write_bytes(b"synthetic executable")
             marker = root / "runtime.json"
             marker.write_text(json.dumps({"ok": True, "python": "python.exe", "versions": {}}))
-            with patch.object(runtime, "MARKER", marker), patch.object(runtime, "worker_python", return_value=executable):
-                self.assertTrue(runtime.runtime_status()["available"])
+            # Exercise real path resolution even when Windows supplies a short TEMP path.
+            alias = root / "nested"
+            alias.mkdir()
+            with patch.object(runtime, "MARKER", marker), patch.dict(os.environ, {"KIKO_ASR_PYTHON": str(alias / ".." / executable.name)}):
+                status = runtime.runtime_status()
+                self.assertTrue(status["available"])
+                self.assertEqual(Path(status["python"]), executable.resolve())
                 marker.write_text("[]")
                 self.assertFalse(runtime.runtime_status()["available"])
 
