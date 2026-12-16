@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 export const API_VERSION = 8;
-export const UI_VERSION = 7;
+export const UI_VERSION = 10;
 export function workspaceId(directory = root) {
   const location = path.resolve(directory).replaceAll('\\', '/');
   return createHash('sha256').update(process.platform === 'win32' ? location.toLowerCase() : location).digest('hex');

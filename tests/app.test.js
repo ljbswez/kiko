@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import * as editor from '../src/editor.js';
+import * as production from '../src/production.js';
+import * as audioTools from '../src/audio.js';
 import * as workflow from '../src/workflow.js';
 import { SaveQueue } from '../src/storage.js';
 
@@ -15,13 +17,17 @@ class Element {
   matches(selector) { return selector === '[data-text]' && !!this.dataset.text; }
   contains() { return false; }
   setAttribute() {}
+  scrollIntoView() {}
   closest() { return { querySelector: () => ({ textContent: '' }) }; }
 }
-async function fixture({ transcribe, translate, write = async () => {}, saved, navigator, models = [] } = {}) {
+async function fixture({ transcribe, translate, confirm = () => false, write = async () => {}, saved, navigator, host, models = [] } = {}) {
   const elements = new Map(); const listeners = new Map();
+  const downloads = [], blobs = new Map();
   const element = (selector) => { if (!elements.has(selector)) elements.set(selector, new Element(selector.slice(1))); return elements.get(selector); };
   element('#volume').value = '0.8'; element('#speed').value = '1'; element('#follow').checked = true;
   const document = {
+    body: { append() {} },
+    createElement: () => ({ click() { downloads.push({ name: this.download, blob: blobs.get(this.href) }); }, remove() {} }),
     querySelector: element, querySelectorAll: () => [], activeElement: new Element('body', 'BODY'),
     addEventListener(type, handler) { const handlers = listeners.get(type) || []; handlers.push(handler); listeners.set(type, handlers); },
   };
@@ -29,8 +35,11 @@ async function fixture({ transcribe, translate, write = async () => {}, saved, n
   let source = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
   source = source.replace(/^import .*;\r?\n/gm, '').replace('import.meta.env.VITE_KIKO_API_URL', 'undefined').replace('initialize().then', 'globalThis.ready = initialize().then');
   const context = vm.createContext({
-    ...editor, ...workflow, DOMException, SaveQueue, document, window: { addEventListener() {} }, navigator, crypto, structuredClone, Blob, FormData, AbortController, AbortSignal,
-    URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} },
+    ...editor, ...workflow, ...audioTools, ...production,
+    studioMarkup: '', studioMenu: '', videoMarkup: '',
+    createStudio: () => ({ reset() {}, refresh() {}, preview() {}, updateModels() {} }), timelineMarkup: '', decodeTrack: async () => null,
+    createTimeline: () => ({ draw() {}, sync() {}, reset() {}, focus() {} }), DOMException, SaveQueue, document, window: { chrome: { webview: host }, confirm, addEventListener() {} }, navigator, crypto, structuredClone, Blob, FormData, AbortController, AbortSignal,
+    URL: { createObjectURL(blob) { const url = 'blob:test-' + blobs.size; blobs.set(url, blob); return url; }, revokeObjectURL() {} },
     Audio: class { paused = true; volume = 1; playbackRate = 1; duration = NaN; pause() { this.paused = true; } async play() { this.paused = false; } },
     fetch: async (url, options) => url.endsWith('/health') ? { ok: true, json: async () => health } : url.endsWith('/models') ? { ok: true, json: async () => ({ models, translation: { available: true, models: [{ id: 'sakura-galtransl-7b-v3.7', state: 'ready', available: true, context: true, glossary: true }, { id: 'm2m100-418m-int8', state: 'ready', available: true }] }, cache_dir: '/models', data_dir: '/data', endpoint: 'https://huggingface.co' }) } : url.endsWith('/translate') ? translate(options) : transcribe(options),
     saveProject: write, getProject: async () => saved, listProjects: async () => [], getActiveProject: async () => saved?.id, setActiveProject: async () => {},
@@ -38,7 +47,7 @@ async function fixture({ transcribe, translate, write = async () => {}, saved, n
   });
   vm.runInContext(source + '\nglobalThis.api = { state, saver, recognize, translateLines, applyResult, restore, action, renderRows, importFiles, leaveCurrent, select, checkModelStatus };', context);
   await context.ready;
-  return { ...context.api, element, document, async emit(type, target, extra = {}) { for (const handler of listeners.get(type) || []) await handler({ target, ...extra }); } };
+  return { ...context.api, downloads, element, document, async emit(type, target, extra = {}) { for (const handler of listeners.get(type) || []) await handler({ target, ...extra }); } };
 }
 test('search and caption edits leave the surrounding shell and active caption nodes intact', async () => {
   const app = await fixture(); app.state.project.lines = [editor.line(0, 2, '春風')]; app.renderRows();
@@ -309,4 +318,226 @@ test('model status polling preserves editor nodes and escapes download errors', 
   await app.action('quick-model');
   assert.equal(app.state.project.settings.model, 'small');
   await app.saver.flush();
+});
+
+function translatedResponse(body) {
+  return { ok: true, json: async () => ({ lines: JSON.parse(body).lines.map((item) => ({ ...item, translation: '机器译文' })) }) };
+}
+
+test('a neighboring punctuation edit never authorizes overwriting the confirmed manual translation', async () => {
+  const requests = [];
+  const app = await fixture({ translate: async ({ body }) => { requests.push(JSON.parse(body).lines); return translatedResponse(body); } });
+  const one = editor.line(0, 2, '明日は雨。'); const two = editor.line(2, 4, 'はい。');
+  one.translation = { text: '人工译文', sourceText: one.text, source: 'ja', target: 'zh', model: 'manual', edited: true };
+  app.state.project.lines = [one, two]; app.select(one.id);
+  const checkbox = app.element('#translation-reviewed'); checkbox.checked = true; await app.emit('change', checkbox);
+  two.text = 'はい！'; app.renderRows();
+  await app.action('process');
+  assert.deepEqual(requests.map((batch) => batch.map((row) => row.id)), [[two.id]]);
+  assert.equal(app.state.project.lines[0].translation.text, '人工译文');
+  assert.equal(app.state.audit.protectedPending, 1);
+  await app.action('export');
+  assert.equal(app.state.selected, one.id);
+  assert.match(app.element('#notice').textContent, /人工译文 1 句/);
+  await app.translateLines(true); assert.equal(requests.length, 1);
+  checkbox.checked = true; await app.emit('change', checkbox);
+  assert.equal(app.state.audit.blockers.length, 0);
+});
+
+test('manual edits survive source and direction changes unless explicitly replaced', async () => {
+  let confirmed = false; let calls = 0;
+  const app = await fixture({ confirm: () => confirmed, translate: async ({ body }) => { calls++; return translatedResponse(body); } });
+  const item = editor.line(0, 2, '編集後');
+  item.translation = { text: '自行修改', sourceText: '編集前', source: 'ja', target: 'en', model: 'manual', edited: true };
+  app.state.project.lines = [item]; app.select(item.id);
+  await app.translateLines(); await app.translateLines(true); assert.equal(calls, 0);
+  confirmed = true; await app.translateLines(true);
+  assert.equal(app.state.project.lines[0].translation.text, '机器译文');
+  app.restore('undo'); assert.equal(app.state.project.lines[0].translation.text, '自行修改');
+});
+
+test('output choices survive saving, reloading, JSON transfer and old project migration', async () => {
+  let saved;
+  const app = await fixture({ write: async (value) => { saved = value; } });
+  await app.action('demo');
+  for (const [id, value] of [['export-content','translated'], ['export-format','txt']]) {
+    const input = app.element('#' + id); input.value = value; await app.emit('change', input);
+  }
+  await app.saver.flush();
+  const restored = editor.parseProject(JSON.stringify(editor.portableProject(saved)));
+  for (const project of [saved, restored]) {
+    const other = await fixture({ saved: project });
+    assert.equal(other.element('#export-content').value, 'translated');
+    assert.equal(other.element('#export-format').value, 'txt');
+  }
+  delete saved.settings.exportContent; delete saved.settings.exportFormat;
+  const legacy = editor.parseProject(JSON.stringify(editor.portableProject(saved)));
+  assert.equal(legacy.settings.exportContent, 'original'); assert.equal(legacy.settings.exportFormat, 'lrc');
+  const old = await fixture({ saved });
+  assert.equal(old.element('#export-content').value, 'original');
+  assert.doesNotMatch(old.element('#quality-summary').textContent, /译文/);
+});
+
+test('large Kiko backups round-trip through the UI while oversized subtitles stay blocked', async () => {
+  const project = editor.newProject();
+  project.lines = Array.from({ length: 20000 }, (_, i) => editor.line(i, i + 1, 'あ'.repeat(170)));
+  project.lines[0].translation = { text: '已复核', sourceText: project.lines[0].text, source: 'ja', target: 'zh', edited: true, reviewed: true };
+  const file = new File([JSON.stringify(editor.portableProject(project))], 'large.kiko.json');
+  assert.ok(file.size > 10 * 1048576);
+  const app = await fixture();
+  await app.importFiles([file]); await app.saver.flush();
+  assert.equal(app.state.project.lines.length, 20000);
+  assert.equal(app.state.project.lines[0].translation.reviewed, true);
+  await app.importFiles([new File([file], 'large.srt')]);
+  assert.match(app.element('#notice').textContent, /10 MB/);
+  assert.equal(app.state.project.lines.length, 20000);
+});
+
+const readyWhisper = [{ id: 'large-v3', state: 'ready' }];
+const audioFile = () => new File(['audio'], 'demo.mp3', { type: 'audio/mpeg' });
+const speechResult = (segments = [{ startMs: 0, endMs: 1000, text: '明日' }]) =>
+  ({ ok: true, json: async () => ({ segments }) });
+
+test('one click saves ASR before translation, resumes without retranscribing, and stops on save failure', async () => {
+  let saved; let translated = 0; let recognized = 0;
+  const options = { models: readyWhisper, transcribe: async () => { recognized++; return speechResult(); },
+    translate: async ({ body }) => {
+      translated++; assert.equal(saved.lines[0].text, '明日');
+      if (translated === 1) return { ok: false, json: async () => ({ detail: '稍后重试' }) };
+      return translatedResponse(body);
+    }, write: async (value) => { saved = value; } };
+  const app = await fixture(options); await app.importFiles([audioFile()]);
+  await app.action('process'); assert.equal(translated, 1); assert.equal(saved.lines.length, 1);
+  await app.action('process'); assert.equal(recognized, 1); assert.equal(saved.lines[0].translation.text, '机器译文');
+  const broken = await fixture({ ...options, write: async () => { throw new Error('full'); } });
+  await broken.importFiles([audioFile()]); await broken.action('process');
+  assert.equal(translated, 2); assert.match(broken.state.taskMessage, /保存失败/);
+});
+
+test('one click skips translation for empty speech, late candidates and original-only projects', async () => {
+  let calls = 0;
+  for (const mode of ['empty', 'conflict', 'original']) {
+    const app = await fixture({ models: readyWhisper, transcribe: async () => {
+      if (mode === 'conflict') app.state.project.lines.push(editor.line(0, 1, '手工'));
+      return speechResult(mode === 'empty' ? [] : undefined);
+    }, translate: async () => { calls++; } });
+    await app.importFiles([audioFile()]);
+    if (mode === 'original') app.state.project.settings.exportContent = 'original';
+    await app.action('process'); assert.equal(calls, 0);
+    if (mode === 'conflict') assert.equal(app.state.project.lines[0].text, '手工');
+    if (mode === 'original') assert.equal(app.state.project.lines[0].text, '明日');
+  }
+});
+
+async function clipFixture(transcribe) {
+  const saved = editor.newProject();
+  saved.audioBlob = audioFile(); saved.audioMeta = { name: 'test.mp3', size: 5, duration: 5 };
+  saved.lines = [editor.line(1, 2.5, '元の文'), editor.line(3, 5, '次')];
+  saved.lines[0].translation = { text: '原句', sourceText: '元の文', source: 'ja', target: 'zh', edited: true, model: 'manual', reviewed: true };
+  const app = await fixture({ saved, transcribe });
+  app.state.track = { pcm: new Int16Array(80000), duration: 5 };
+  return app;
+}
+const clipResponse = (text = '修正') => ({ ok: true, json: async () => ({ engine: 'faster-whisper',
+  segments: [{ text, startMs: 0, endMs: 1000, words: [{ text, startMs: 0, endMs: 1000 }] }] }) });
+
+test('local recognition sends a short WAV and only updates the original target after explicit adoption', async () => {
+  let sent;
+  const app = await clipFixture(async ({ body }) => { sent = body; return clipResponse(); });
+  const { project } = app.state;
+  const before = structuredClone(project.lines);
+  await app.action('recognize-clip');
+  assert.equal(sent.get('audio').size, 48044);
+  assert.equal(sent.get('audio').name, 'clip.wav');
+  assert.equal(sent.get('profile'), 'standard');
+  assert.deepEqual(project.lines, before);
+  assert.equal(app.state.clip.candidate.text, '修正');
+  app.select(project.lines[1].id);
+  await app.action('apply-clip');
+  assert.equal(project.lines[0].text, '修正');
+  assert.equal(project.lines[0].words[0].startMs, 1000);
+  assert.equal(project.lines[0].end, 2.5);
+  assert.deepEqual(project.lines[0].translation, before[0].translation);
+  assert.equal(editor.translationCurrent(project.lines[0]), false);
+  assert.deepEqual(project.lines[1], before[1]);
+  app.restore('undo'); assert.deepEqual(project.lines, before);
+  app.restore('redo'); assert.equal(project.lines[0].text, '修正');
+  await app.saver.flush();
+});
+
+test('edits in flight and edits after preview both invalidate a local result', async () => {
+  let finish;
+  const app = await clipFixture(() => new Promise((resolve) => { finish = resolve; }));
+  const item = app.state.project.lines[0];
+  const request = app.action('recognize-clip');
+  item.text = '手動'; finish(clipResponse()); await request;
+  assert.equal(app.state.clip, null);
+  assert.match(app.state.clipMessage, /改变/);
+  const retry = app.action('recognize-clip'); finish(clipResponse()); await retry;
+  item.end = 2; await app.action('apply-clip');
+  assert.equal(item.text, '手動'); assert.equal(item.end, 2); assert.equal(app.state.clip, null);
+});
+
+test('empty, cancelled and discarded local results never erase a caption', async () => {
+  for (const mode of ['empty', 'stop', 'discard']) {
+    const app = await clipFixture(async () => clipResponse(mode === 'empty' ? ' ' : '変更'));
+    const request = app.action('recognize-clip');
+    if (mode === 'stop') await app.action('stop');
+    await request;
+    if (mode === 'discard') await app.action('discard-clip');
+    assert.equal(app.state.clip, null);
+    assert.equal(app.state.project.lines[0].text, '元の文');
+    assert.equal(app.state.history.past.length, 0);
+    assert.equal(app.state.job, null);
+  }
+});
+
+test('difficult navigation resets other filters and seeks in priority order with wraparound', async () => {
+  const app = await fixture();
+  const weak = editor.line(1, 3, '低信頼');
+  weak.recognition = { sourceText: weak.text, kind: 'avg_logprob', confidence: -1.1 };
+  const empty = editor.line(7, 8);
+  app.state.project.lines = [editor.line(0, 1, '普通'), weak, empty];
+  app.state.query = '普通';
+  for (const target of [empty, weak, empty]) {
+    await app.action('review-difficult');
+    assert.equal(app.state.selected, target.id);
+    assert.equal(app.state.current, target.start);
+    assert.equal(app.state.query, '');
+    assert.match(app.element('#visible-count').textContent, /匹配 2 句/);
+  }
+});
+
+test('export buttons send usable ASS, VTT and Kiko files to the browser', async () => {
+  const app = await fixture();
+  const project = app.state.project;
+  project.name = '字幕';
+  project.settings.exportContent = 'original';
+  project.lines = [editor.line(1, 2, '桜')];
+  for (const format of ['ass', 'vtt']) {
+    project.settings.exportFormat = format;
+    await app.action('export');
+    const download = app.downloads.pop();
+    assert.equal(download.name, '字幕.' + format);
+    assert.equal(editor.importCaptions(await download.blob.text(), format)[0].text, '桜');
+  }
+  await app.action('project-file');
+  const file = app.downloads.pop();
+  assert.equal(file.name, '字幕.kiko');
+  assert.equal((await production.unpackProject(file.blob)).lines[0].text, '桜');
+});
+
+test('desktop close waits for save and asks for confirmation when persistence fails', async () => {
+  const events = [];
+  let receive;
+  let fail = false;
+  const host = { postMessage: (msg) => events.push(msg), addEventListener(type, callback) { receive = callback; } };
+  const app = await fixture({ host, write: async () => { if (fail) throw new Error('disk full'); events.push('written'); } });
+  app.saver.schedule(app.state.project);
+  await receive({ data: 'closing' });
+  assert.deepEqual(events, ['ready', 'written', 'saved']);
+  fail = true;
+  app.saver.schedule(app.state.project);
+  await receive({ data: 'closing' });
+  assert.equal(events.at(-1), 'busy');
 });

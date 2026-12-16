@@ -2,7 +2,15 @@
 
 The MIT license in this repository covers Kiko's own code. It does not relicense
 Python, Python packages, native libraries, model weights, or evaluation material.
-No model weights or third-party evaluation recordings/texts belong in a release.
+Kiko does not bundle downloadable transcription or translation weights or
+third-party evaluation recordings/texts. The faster-whisper wheel includes
+its Silero VAD asset. Review bundled assets and native libraries independently.
+
+The desktop build uses Microsoft.Web.WebView2 SDK 1.0.2903.40. The package
+contains its x64 loader, Core and WinForms libraries and the SDK license at
+`licenses/WebView2-LICENSE.txt`. It uses the separately installed Microsoft
+Edge WebView2 Runtime. The pinned NuGet package and SHA-256 are defined in
+`scripts/desktop.py`. Review redistribution terms before public release.
 
 ## Software distributed in the Windows package
 

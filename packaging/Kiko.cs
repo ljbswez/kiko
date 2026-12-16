@@ -6,6 +6,10 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyProduct("Kiko")]
 
 internal sealed class ProcessJob : IDisposable {
     private IntPtr handle;
@@ -58,10 +62,98 @@ internal sealed class KikoWindow : Form {
     private Process child;
     private ProcessJob job;
     private bool closing;
-    private string logFile;
+    private string logFile, profile;
+    private WebView2 editor;
+    private bool ready, checkingClose, allowClose;
+    private readonly bool smoke = Array.IndexOf(Environment.GetCommandLineArgs(), "--smoke") >= 0;
+
+    private async void OpenEditor() {
+        try {
+            editor = new WebView2 { Dock = DockStyle.Fill };
+            Controls.Add(editor);
+            editor.BringToFront();
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimumSize = new Size(780, 570);
+            ClientSize = new Size(Math.Min(1440, Screen.PrimaryScreen.WorkingArea.Width - 60),
+                                  Math.Min(940, Screen.PrimaryScreen.WorkingArea.Height - 100));
+            CenterToScreen();
+            var env = await CoreWebView2Environment.CreateAsync(null, profile);
+            await editor.EnsureCoreWebView2Async(env);
+            if (closing) return;
+            var web = editor.CoreWebView2;
+            web.Settings.AreHostObjectsAllowed = false;
+            web.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs args) {
+                if (!args.Uri.StartsWith(url + "/", StringComparison.Ordinal)) args.Cancel = true;
+            };
+            web.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs args) {
+                args.Handled = true;
+                Uri target;
+                if (args.IsUserInitiated && Uri.TryCreate(args.Uri, UriKind.Absolute, out target) && target.Scheme == "https")
+                    Process.Start(new ProcessStartInfo(target.AbsoluteUri) { UseShellExecute = true });
+            };
+            web.DownloadStarting += delegate(object sender, CoreWebView2DownloadStartingEventArgs args) {
+                var deferral = args.GetDeferral();
+                BeginInvoke(new Action(delegate {
+                    try {
+                        using (var dialog = new SaveFileDialog()) {
+                            dialog.FileName = Path.GetFileName(args.ResultFilePath);
+                            dialog.OverwritePrompt = true;
+                            if (dialog.ShowDialog(this) == DialogResult.OK) args.ResultFilePath = dialog.FileName;
+                            else args.Cancel = true;
+                        }
+                    } catch (Exception error) { args.Cancel = true; Log(error.ToString()); }
+                    finally { deferral.Complete(); }
+                }));
+            };
+            web.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs args) {
+                if (!args.Source.StartsWith(url + "/", StringComparison.Ordinal)) return;
+                string command = args.TryGetWebMessageAsString();
+                if (command == "ready") {
+                    ready = true;
+                    Log("KIKO_DESKTOP_READY");
+                    if (smoke) Ui(delegate { Close(); });
+                } else if (checkingClose && (command == "saved" || command == "busy")) {
+                    checkingClose = false;
+                    if (smoke) {
+                        if (command == "saved") { Log("KIKO_DESKTOP_SAVED"); Environment.ExitCode = 0; }
+                        allowClose = true;
+                        Ui(delegate { Close(); });
+                        return;
+                    }
+                    Ui(delegate {
+                        if (command == "saved" || MessageBox.Show(this, "仍有任务或未保存的修改。强制退出会失去这些进度，继续吗？", "Kiko",
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) {
+                            allowClose = true;
+                            Close();
+                        }
+                    });
+                }
+            };
+            web.Navigate(url + "/");
+        } catch (Exception e) {
+            Log(e.ToString());
+            if (smoke) { Close(); return; }
+            if (editor != null) editor.Dispose();
+            status.Text = "桌面窗口加载失败，请检查 Microsoft Edge WebView2 运行时。可用浏览器继续工作。";
+        }
+    }
 
     public KikoWindow() {
-        Text = "Kiko"; ClientSize = new Size(490, 210);
+        Text = "Kiko 1.0.0";
+        if (smoke) { ShowInTaskbar = false; Opacity = 0; Environment.ExitCode = 1; }
+        FormClosing += delegate(object sender, FormClosingEventArgs args) {
+            if (!ready || allowClose) return;
+            if (checkingClose) {
+                args.Cancel = MessageBox.Show(this, "仍在等待保存，强制退出？", "Kiko", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes;
+                return;
+            }
+            args.Cancel = true;
+            checkingClose = true;
+            editor.CoreWebView2.PostWebMessageAsString("closing");
+        };
+        ClientSize = new Size(490, 210);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
         Font = new Font("Microsoft YaHei UI", 10);
@@ -84,6 +176,7 @@ internal sealed class KikoWindow : Form {
         try {
             string data = Environment.GetEnvironmentVariable("KIKO_DATA_DIR");
             if (String.IsNullOrEmpty(data)) data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kiko");
+            profile = Path.Combine(data, "WebView2");
             Directory.CreateDirectory(Path.Combine(data, "logs"));
             logFile = Path.Combine(data, "logs", "launcher.log");
             string python = Path.Combine(root, "runtime", "base", "python.exe");
@@ -95,14 +188,15 @@ internal sealed class KikoWindow : Form {
             info.StandardOutputEncoding = Encoding.UTF8; info.StandardErrorEncoding = Encoding.UTF8;
             info.EnvironmentVariables.Remove("PYTHONHOME"); info.EnvironmentVariables.Remove("PYTHONPATH");
             info.EnvironmentVariables["PYTHONUTF8"] = "1";
+            info.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
             info.EnvironmentVariables["PYTHONNOUSERSITE"] = "1";
             child = new Process(); child.StartInfo = info;
             child.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
                 if (e.Data == null) return;
                 Log(e.Data);
-                if (e.Data.StartsWith("KIKO_READY ")) Ui(delegate { status.Text = "Kiko 正在运行\n" + url + "\n首次使用可在页面中下载 Small 模型。"; open.Enabled = true; OpenBrowser(); });
-                if (e.Data.StartsWith("KIKO_REUSED ")) Ui(delegate { OpenBrowser(); Close(); });
-                if (e.Data.StartsWith("KIKO_ERROR ")) Ui(delegate { status.Text = e.Data.Substring(11); });
+                if (e.Data.StartsWith("KIKO_READY ")) Ui(delegate { status.Text = "Kiko 正在运行\n" + url + "\n首次使用可在页面中下载 Small 模型。"; open.Enabled = true; OpenEditor(); });
+                if (e.Data.StartsWith("KIKO_REUSED ")) Ui(delegate { if (smoke) Close(); else OpenEditor(); });
+                if (e.Data.StartsWith("KIKO_ERROR ")) Ui(delegate { status.Text = e.Data.Substring(11); if (smoke) Close(); });
             };
             child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
             child.EnableRaisingEvents = true;
@@ -110,10 +204,26 @@ internal sealed class KikoWindow : Form {
             child.Start();
             try { job.Add(child); } catch { try { child.Kill(); } catch {} throw; }
             child.BeginOutputReadLine(); child.BeginErrorReadLine();
-        } catch (Exception e) { Log(e.ToString()); status.Text = "启动失败：" + e.Message; if (job != null) job.Dispose(); }
+        } catch (Exception e) { Log(e.ToString()); status.Text = "启动失败：" + e.Message; if (job != null) job.Dispose(); if (smoke) Close(); }
     }
     [STAThread] public static void Main() {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new KikoWindow());
+        bool owner;
+        using (var mutex = new System.Threading.Mutex(true, @"Local\KikoEditor-1.0.0", out owner)) {
+            if (!owner) {
+                if (Array.IndexOf(Environment.GetCommandLineArgs(), "--smoke") >= 0) { Environment.ExitCode = 2; return; }
+                foreach (Process other in Process.GetProcessesByName("Kiko")) {
+                    if (other.Id != Process.GetCurrentProcess().Id && other.MainWindowTitle == "Kiko 1.0.0") {
+                        ShowWindow(other.MainWindowHandle, 9);
+                        SetForegroundWindow(other.MainWindowHandle);
+                        break;
+                    }
+                }
+                return;
+            }
+            Application.Run(new KikoWindow());
+        }
     }
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int state);
 }

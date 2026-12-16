@@ -56,14 +56,14 @@ async function read(store, key) {
     request.onerror = () => reject(request.error);
   });
 }
-export async function saveProject(project) {
+export async function saveProject(project, active = true) {
   const db = await open();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['projects', 'summaries', 'meta'], 'readwrite');
     transaction.objectStore('projects').put(project);
     transaction.objectStore('summaries').put({ id: project.id, name: project.name, updatedAt: project.updatedAt,
       count: project.lines.length, audioName: project.audioMeta?.name || '' });
-    transaction.objectStore('meta').put({ id: 'active', value: project.id });
+    if (active) transaction.objectStore('meta').put({ id: 'active', value: project.id });
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error || new Error('本地保存中断。'));

@@ -1,4 +1,8 @@
 import gc
+import platform
+import shutil
+
+import psutil
 import json
 import math
 import os
@@ -101,9 +105,40 @@ def translate(request: TranslationRequest):
         INFERENCE_LOCK.release()
 
 
+def hardware_info():
+    gpu = []
+    if os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\VIDEO") as devices:
+                for index in range(winreg.QueryInfoKey(devices)[1]):
+                    key = winreg.EnumValue(devices, index)[1]
+                    if not isinstance(key, str) or not key.lower().startswith("\\registry\\machine\\"):
+                        continue
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key[18:]) as adapter:
+                            name = winreg.QueryValueEx(adapter, "DriverDesc")[0]
+                            if isinstance(name, str) and name not in gpu:
+                                gpu.append(name)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+    location = Path(MODEL_CACHE)
+    while not location.exists() and location.parent != location:
+        location = location.parent
+    try:
+        free = round(shutil.disk_usage(location).free / 2**30, 1)
+    except OSError:
+        free = None
+    return {"cpu": platform.processor() or platform.machine(), "threads": psutil.cpu_count() or 1,
+            "memory_gb": round(psutil.virtual_memory().total / 2**30, 1), "gpu": gpu,
+            "disk_free_gb": free, "whisper_device": "CUDA" if os.environ.get("KIKO_CUDA") == "1" else "CPU"}
+
+
 @app.get("/models")
 def model_status():
-    return {"models": [MODEL_STORE.status(model_id) for model_id in MODEL_SPECS],
+    return {"hardware": hardware_info(), "models": [MODEL_STORE.status(model_id) for model_id in MODEL_SPECS],
             "translation": translation_models(),
             "cache_dir": MODEL_CACHE, "data_dir": str(data_dir()),
             "endpoint": os.environ.get("HF_ENDPOINT", "https://huggingface.co")}

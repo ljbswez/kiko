@@ -197,14 +197,24 @@ python scripts/build_windows.py
 
 源码 ZIP 使用 `packaging/source-files.json` 正向清单并记录每个文件 SHA-256。
 Windows 构建下载受控版本的独立 CPython 到工作区，重装基础和高级两套环境，
-从 `packaging/Kiko.cs` 编译轻量 `Kiko.exe`。它只管理自己启动的进程树，重复启动
+从 `packaging/Kiko.cs` 编译 WinForms / WebView2 桌面客户端 `Kiko.exe`。它只管理自己启动的进程树，重复启动
 会复用同版本实例。固定端口 18787，不会静默换端口。
 
 构建会搬移到含中文和空格的目录，再检查原生导入、全部高级引擎探测、静态页面、
 健康/模型 API、同版本实例复用及跨来源拒绝。权重下载和实际识别另行验收。
-产物在 `release/`：ZIP、SHA-256、版本清单；许可证在包内 `licenses/`。
+`scripts/installer.py` 将便携 ZIP 的长度和 SHA-256 写入 `packaging/Setup.cs` 模板，编译后附加原始 ZIP。安装时先验证载荷，再解压到同盘临时目录，最后重命名。产物在 `release/`，包括安装器、ZIP、SHA-256 和版本清单。许可文件在包内 `licenses/`。
 
 `--python-distribution` 可指定原始 python-build-standalone 3.12.13 x64 目录，
-不能使用虚拟环境。`--offline` 仅使用 `.cache/uv` 中已有轮子；缺失时构建失败，
+不能使用虚拟环境。`--offline` 要求预存 Python 轮子和已校验的 `.cache/webview2.nupkg`，`--wheel-cache` 可以指定其他 uv 缓存。`--installed-frontend` 复用工作区前端构建工具，未指定时仍会执行 `npm ci`。离线缺包时构建失败，
 不会改为复制开发环境。失败的 staging 留在 `.cache/windows-build-*` 供诊断。
 发布前必须完成 [发行验收](RELEASING.md)。
+
+在项目根目录用下列命令验证安装器。使用空闲的 18787 端口与尚不存在的测试目录。`--extract-test` 只解压，不写入开始菜单。执行桌面检查时本机需要可用的 WebView2。
+
+```powershell
+$setup = Start-Process -FilePath .\release\Kiko-1.0.0-Setup-x64.exe -ArgumentList '--extract-test ".cache\桌面 验收"' -WindowStyle Hidden -Wait -PassThru
+if ($setup.ExitCode -ne 0) { throw '安装包验证失败' }
+.venv\Scripts\python.exe scripts/smoke_portable.py ".cache\桌面 验收" --data .cache\desktop-check --desktop
+```
+
+追加 `--audio <已授权日语短音频> --models <缓存目录>` 可运行七模型及跨模型复核。该模式设置 HF_HUB_OFFLINE，校验返回文本非空和毫秒时间范围。结果仅输出模型名、耗时、片段数量和时间类别。

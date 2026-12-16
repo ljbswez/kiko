@@ -135,3 +135,121 @@ a:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .export-tools { flex:1 1 100%; }
   .workspace-nav a { padding:8px 6px; }
 }
+
+/* Keep the active task and model readiness visible above the editor. */
+.task-card { margin:0 0 18px; padding:18px 20px; border:1px solid #474d31; border-radius:12px; background:linear-gradient(110deg,#24271e,var(--panel) 75%); }
+.task-main,.task-buttons { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.task-copy { flex:1 1 260px; min-width:0; overflow-wrap:anywhere; }
+.task-copy b { font-size:16px; }
+.task-card p { margin:7px 0 0; color:var(--soft); font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
+.task-card.intro { padding:32px 26px; }
+.task-card.intro b { font-size:22px; letter-spacing:.02em; }
+#task-status { border-top:1px solid var(--line); padding-top:10px; color:var(--accent); }
+#review-blocked { color:var(--accent); }
+.title-row { flex-wrap:wrap; }
+.title-row > div:first-child { flex:1 1 210px; }
+.title-actions { max-width:100%; }
+@media (max-width:700px) {
+  .task-card,.task-card.intro { padding:16px; }
+  .task-card.intro b { font-size:18px; }
+  .task-buttons { flex:1 1 100%; }
+  .task-buttons button { flex:1 1 auto; padding:0 10px; }
+}
+
+.start-screen .export-tools::before { content:"输出"; font-size:12px; color:var(--soft); margin-right:4px; }
+.start-screen .inspector-head,.start-screen #selection { display:none; }
+.start-screen .panel-tools { display:none; }
+.start-screen .empty-state { padding:38px 18px; }
+.start-screen .lyrics-panel { min-height:0; }
+.start-screen .task-main { justify-content:center; }
+
+/* Waveform and per-line recognition */
+.timeline { margin-top:15px; min-width:0; }
+.timeline-head,.timeline-foot,.timeline-tools { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.timeline-head { justify-content:space-between; margin-bottom:9px; }
+#range-time { font:12px/1.5 Consolas,monospace; color:var(--accent); }
+.timeline .ghost,.quality-actions .ghost { height:32px; padding:0 10px; font-size:12px; }
+.timeline-tools .ghost { height:28px; min-width:30px; padding:0 8px; }
+.wave-track { position:relative; height:126px; margin:0 6px; background:#111219; border-radius:5px; user-select:none; }
+#wave { display:block; width:100%; height:100%; cursor:crosshair; }
+.wave-cursor,.wave-handle { position:absolute; transform:translateX(-50%); }
+.wave-cursor { top:1px; bottom:0; width:2px; background:#fff; box-shadow:0 0 3px #000; pointer-events:none; }
+.wave-cursor:before { content:""; position:absolute; left:-4px; border:5px solid transparent; border-top:7px solid white; }
+.wave-handle { top:17px; bottom:0; padding:0; width:18px; background:transparent; cursor:ew-resize; touch-action:none; }
+.wave-handle:before { content:""; position:absolute; left:8px; top:0; bottom:0; background:var(--accent); width:2px; }
+.wave-handle:after { content:"Ⅱ"; position:absolute; left:2px; width:14px; height:24px; line-height:24px; border-radius:4px; font-size:10px; color:#25271c; background:var(--accent); box-shadow:0 1px 4px #10100c99; }
+.wave-handle[data-edge="start"] { bottom:65px; }
+.wave-handle[data-edge="start"]:before { bottom:-65px; pointer-events:none; }
+.wave-handle[data-edge="start"]:after { top:0; }
+.wave-handle[data-edge="end"] { top:61px; }
+.wave-handle[data-edge="end"]:before { top:-44px; pointer-events:none; }
+.wave-handle[data-edge="end"]:after { bottom:25px; }
+.wave-handle:focus-visible,.wave-handle:hover { background:#e9f55a22; outline:none; }
+.timeline-foot { margin-top:10px; }
+#wave-message { flex:1 1 155px; color:var(--soft); font-size:11px; line-height:1.6; }
+#clip-run { color:var(--accent); }
+#clip-status,#clip-result { margin-top:10px; background:var(--bg); border-radius:7px; padding:10px 14px; color:var(--soft); font-size:13px; overflow-wrap:anywhere; }
+#clip-result p { margin:0 0 9px; line-height:1.6; }
+#clip-after { color:var(--accent); }
+.risk-note { display:block; padding:3px 8px; color:#f6c487; font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
+[data-action="review-difficult"]:enabled { color:#f6c487; }
+@media (max-width:480px) {
+  .quality-card { padding:12px; gap:8px; }
+  .quality-actions { margin:0; gap:5px; }
+  #wave-message { flex-basis:100%; }
+}
+
+.line-tools { display:grid; justify-items:start; flex-shrink:0; }
+.line-wave { padding:3px 6px; border-radius:4px; border:1px solid #363948; background:var(--panel2); font-size:11px; color:var(--soft); }
+.line-wave:hover { color:var(--accent); border-color:var(--accent); }
+@media (max-width:400px) {
+  .timeline-foot .ghost { padding:0 7px; }
+}
+
+/* Production tools share the editor and player rather than a second project. */
+.brand small { font:11px Consolas,monospace; color:var(--accent); letter-spacing:0; }
+.topbar { flex-wrap:wrap; height:auto; padding-block:14px; min-height:70px; gap:8px; }
+.top-actions { flex-wrap:wrap; }
+.workspace-nav button { padding:8px; color:var(--soft); background:none; border-radius:6px; }
+.workspace-nav button:hover { background:var(--line); color:var(--accent); }
+#studio { background:var(--panel); color:var(--text); width:min(690px,95vw); max-height:88vh; border:1px solid #40414b; border-radius:14px; padding:0 22px 20px; box-shadow:0 20px 72px #0008; }
+#studio::backdrop { background:#08090dbc; }
+#studio header { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; padding:15px 0; margin-bottom:14px; z-index:2; }
+#studio h2 { margin:0; font-size:17px; }
+#studio h3 { margin:20px 0 9px; font-size:14px; }
+#studio p, .device-info, #term-list, #model-advice { color:var(--soft); line-height:1.8; font-size:13px; overflow-wrap:anywhere; }
+#studio #studio-message { position:sticky; bottom:0; background:var(--panel); color:var(--accent); padding:6px 0; }
+#studio #studio-message:empty { display:none; }
+#studio input,#term-editor { min-width:0; padding:9px 10px; }
+#studio .ghost,#studio .primary { font-size:12px; height:auto; min-height:34px; padding:6px 12px; overflow-wrap:anywhere; }
+#term-editor { width:100%; resize:vertical; line-height:1.8; }
+#term-audit button { margin:3px; }
+#model-slot details { padding:0; }
+.device-info { white-space:pre-line; padding:12px 16px; border-radius:8px; background:var(--bg); }
+.studio-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:12px 0; }
+.studio-row > span, .studio-row input:not([type]) { flex:1 1 140px; min-width:0; overflow-wrap:anywhere; }
+.result-line { border:1px solid var(--line); padding:12px; border-radius:8px; background:var(--panel2); }
+.result-line small { display:block; color:var(--soft); margin:4px 0; }
+#preview { margin:12px 0; border-block:1px solid var(--line); }
+#preview summary { color:var(--soft); font-weight:600; }
+.preview-stage { container-type:inline-size; width:min(100%,800px); margin:6px auto; background:#08090c; position:relative; overflow:hidden; border-radius:7px; }
+#picture { width:100%; display:block; max-height:60vh; }
+.preview-stage:has(#picture[hidden]) { aspect-ratio:16/6; background:linear-gradient(130deg,#161922,#282c33); }
+#overlay { position:absolute; width:94%; left:3%; text-align:center; white-space:pre-line; overflow-wrap:anywhere; font-family:"Microsoft YaHei UI",sans-serif; line-height:1.35; pointer-events:none; }
+#overlay.outlined { text-shadow:0 1px 2px #000,1px 0 2px #000,-1px 0 2px #000,0 -1px 2px #000; }
+#overlay[data-position="top"] { top:7%; }
+#overlay[data-position="middle"] { top:50%; transform:translateY(-50%); }
+#overlay[data-position="bottom"] { bottom:7%; }
+.caption-tools { color:var(--soft); font-size:12px; gap:14px; }
+.caption-tools label { display:flex; align-items:center; gap:5px; }
+.caption-tools input[type=color] { width:36px; height:26px; }
+.caption-tools output { min-width:16px; }
+.caption-tools span { font-size:11px; color:var(--muted); }
+@media(max-width:700px) {
+  .workspace-nav { font-size:12px; gap:2px; }
+  .workspace-nav button { padding:7px 5px; }
+  #studio { padding-inline:14px; }
+  .timeline-foot #wave-message { flex-basis:100%; }
+  .timeline-foot .ghost { padding-inline:7px; }
+  .preview-stage:has(#picture[hidden]) { aspect-ratio:16/8; }
+}

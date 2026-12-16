@@ -1,5 +1,12 @@
+import { styledCaptions, readCues } from './formats.js';
+
 // Caption and project operations are independent of the browser UI.
-export const defaults = { model: 'large-v3', searchMode: 'standard', profile: 'standard', verificationStrategy: 'cross_model', hotwords: '', translationSource: 'ja', translationTarget: 'zh', translationModel: 'sakura-galtransl-7b-v3.7', translationGlossary: '' };
+export const defaults = { model: 'large-v3', searchMode: 'standard', profile: 'standard', verificationStrategy: 'cross_model', hotwords: '', translationSource: 'ja', translationTarget: 'zh', translationModel: 'sakura-galtransl-7b-v3.7', translationGlossary: '', exportContent: 'bilingual', exportFormat: 'srt', captionColor: '#ffffff', captionSize: '48', captionPosition: 'bottom', captionOutline: 'on' };
+export function normalizeOutput(settings) {
+  // Pre-0.3 projects used original LRC. Never change their output on migration.
+  if (!['original', 'translated', 'bilingual'].includes(settings.exportContent)) settings.exportContent = 'original';
+  if (!['srt', 'lrc', 'txt', 'ass', 'vtt'].includes(settings.exportFormat)) settings.exportFormat = 'lrc';
+}
 export const uid = () => crypto.randomUUID();
 export function newProject() {
   const now = Date.now();
@@ -81,6 +88,10 @@ export function parseSrt(text) {
   }
   if (!parsed.length) throw new Error('SRT 文件中没有字幕。');
   return validateLines(parsed).sort((a, b) => a.start - b.start);
+}
+export function protectedTranslation(item) {
+  const t = item.translation;
+  return !!t?.text?.trim() && (t.edited === true || t.reviewed === true || t.model === 'manual');
 }
 export function translationCurrent(item, source, target, model, recipe, documentLines) {
   return !!item.translation?.text?.trim() && item.translation.sourceText === item.text &&
@@ -172,7 +183,13 @@ export function applyTranslations(lines, originals, results, source, target, mod
   });
   return { lines: updated, applied };
 }
-export function exportCaptions(lines, format, { mode = 'original', source, target, model, recipe } = {}) {
+export function importCaptions(text, format, duration = 0) {
+  if (format === 'lrc') return parseLrc(text, duration);
+  if (format === 'srt') return parseSrt(text);
+  if (!['ass', 'vtt'].includes(format)) throw new Error('不支持的字幕格式。');
+  return validateLines(readCues(text, format).map((cue) => line(cue.start, cue.end, cue.text))).sort((a, b) => a.start - b.start);
+}
+export function exportCaptions(lines, format, { mode = 'original', source, target, model, recipe, style } = {}) {
   const valid = validateLines(lines).sort((a, b) => a.start - b.start);
   const document = translationDocument(lines);
   if (!['original', 'translated', 'bilingual'].includes(mode)) throw new Error('不支持的导出内容。');
@@ -180,6 +197,7 @@ export function exportCaptions(lines, format, { mode = 'original', source, targe
     if (valid.some((item) => (item.text.trim() || item.translation?.text.trim()) && !translationCurrent(item, source, target, model, recipe, document))) throw new Error('部分句子尚未翻译、原文已修改、上下文已变化或译文语言 / 模型 / 术语设置不匹配，请更新翻译或复核后导出。');
     for (const item of valid) item.text = mode === 'translated' ? (item.translation?.text || '') : [item.text, item.translation?.text].filter(Boolean).join('\n');
   }
+  if (format === 'ass' || format === 'vtt') return styledCaptions(valid, format, style);
   if (format === 'lrc') return valid.map((item) => mode === 'bilingual' ? item.text.split(/\r?\n/).map((text) => `[${formatTime(item.start, 2)}]${text}`).join('\n') : `[${formatTime(item.start, 2)}]${item.text.replace(/\r?\n/g, ' ')}`).join('\n') + '\n';
   if (format === 'txt') return valid.map((item) => item.text).join('\n') + '\n';
   if (format !== 'srt') throw new Error('不支持的导出格式。');
@@ -205,6 +223,8 @@ export function parseProject(text) {
     duration: finite(data.audioMeta.duration), lastModified: finite(data.audioMeta.lastModified),
   };
   for (const key of Object.keys(defaults)) if (typeof data.settings?.[key] === 'string') project.settings[key] = data.settings[key].slice(0, key === 'translationGlossary' ? 12000 : 500);
+  for (const key of ['exportContent', 'exportFormat']) project.settings[key] = data.settings?.[key];
+  normalizeOutput(project.settings);
   const checks = (items) => Array.isArray(items) ? items.filter((check) => check && Number.isFinite(check.startMs) && Number.isFinite(check.endMs) && check.startMs >= 0 && check.endMs >= check.startMs) : [];
   project.qualityChecks = checks(data.qualityChecks);
   if (data.pendingResult?.lines) project.pendingResult = { lines: validateLines(data.pendingResult.lines), qualityChecks: checks(data.pendingResult.qualityChecks) };

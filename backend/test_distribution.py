@@ -39,6 +39,23 @@ def wait_finished(store, model="small"):
         time.sleep(0.005)
 
 
+class HardwareTests(unittest.TestCase):
+    def test_reports_hardware_and_configured_device(self):
+        with patch.dict(os.environ, {"KIKO_CUDA": "1"}), patch.object(server.psutil, "cpu_count", return_value=12):
+            info = server.hardware_info()
+        self.assertEqual(info["threads"], 12)
+        self.assertGreater(info["memory_gb"], 0)
+        self.assertIsInstance(info["gpu"], list)
+        self.assertEqual(info["whisper_device"], "CUDA")
+
+    def test_missing_disk_metrics_do_not_hide_models(self):
+        with patch.object(server.shutil, "disk_usage", side_effect=OSError), patch.object(server.psutil, "cpu_count", return_value=None):
+            info = server.model_status()
+        self.assertIsNone(info["hardware"]["disk_free_gb"])
+        self.assertEqual(info["hardware"]["threads"], 1)
+        self.assertEqual(len(info["models"]), len(MODEL_SPECS))
+
+
 class ModelCacheTests(unittest.TestCase):
     def test_missing_empty_and_partial_snapshots_are_never_ready(self):
         with tempfile.TemporaryDirectory() as cache:
